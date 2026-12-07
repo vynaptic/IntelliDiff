@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How DeltaSleuth works</title>
+<!-- A whiteboard of how DeltaSleuth works, for a walk-through. It is one file and loads nothing:
+     open it in a browser. Keys 1 to 5 show a section, 0 shows the whole board, T changes the theme.
+     Section 4 also draws a Slack bot and a product UI assistant, which are not built, and a model
+     endpoint, which a site provides. -->
+<style>
+:root {
+  --bg: #ffffff; --ink: #1b1b1a; --soft: #5d5c58; --section: #f6f5f2; --edge: #dcdad3;
+  --arrow: #3b3a37; --on: #171717; --bar: #ffffffee;
+  --white: #e7e5df; --blue: #86b7f6; --green: #8bd884; --purple: #b9aef8; --peach: #f4a961;
+  --yellow: #f3d77a; --pink: #f3a9c4; --tint-blue: #86b7f655;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1a1a19; --ink: #f1f0ec; --soft: #b4b2ab; --section: #222221; --edge: #3b3a37;
+    --arrow: #e4e2dc; --on: #151515; --bar: #262625ee;
+    --white: #d9d7d1; --blue: #6daaf1; --green: #72d06c; --purple: #a99df3; --peach: #f0953f;
+    --yellow: #e9c95c; --pink: #ee94b6; --tint-blue: #6daaf14d;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #1a1a19; --ink: #f1f0ec; --soft: #b4b2ab; --section: #222221; --edge: #3b3a37;
+  --arrow: #e4e2dc; --on: #151515; --bar: #262625ee;
+  --white: #d9d7d1; --blue: #6daaf1; --green: #72d06c; --purple: #a99df3; --peach: #f0953f;
+  --yellow: #e9c95c; --pink: #ee94b6; --tint-blue: #6daaf14d;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg); color: var(--ink); overflow: hidden; touch-action: none;
+  font-family: Inter, "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+#view { position: fixed; inset: 0; cursor: grab; }
+#view.held { cursor: grabbing; }
+#stage { position: absolute; left: 0; top: 0; width: 1632px; height: 1653px; transform-origin: 0 0; }
+#stage.glide { transition: transform 0.45s cubic-bezier(0.2, 0.7, 0.2, 1); }
+@media (prefers-reduced-motion: reduce) { #stage.glide { transition: none; } }
+.el { position: absolute; margin: 0; }
+.container { background: var(--section); border: 1px solid var(--edge); border-radius: 14px; }
+.container h2 {
+  position: absolute; left: 10px; top: -33px; margin: 0; font-size: 20px; font-weight: 500;
+  white-space: nowrap; letter-spacing: -0.005em;
+}
+.shape {
+  display: flex; align-items: center; justify-content: center; text-align: center;
+  padding: 0 10px; border-radius: 10px; color: var(--on); line-height: 1.25; font-weight: 500;
+}
+.fill-white { background: var(--white); } .fill-blue { background: var(--blue); }
+.fill-green { background: var(--green); } .fill-purple { background: var(--purple); }
+.fill-peach { background: var(--peach); } .fill-yellow { background: var(--yellow); }
+.fill-pink { background: var(--pink); }
+.database { padding-top: 10px; }
+.database span { position: relative; }
+.can { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.can path { fill: var(--white); stroke: #00000030; stroke-width: 1; }
+.can .lid { fill: none; }
+.text { line-height: 1.5; }
+.text code, .shape code, td code {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.92em;
+  background: #8886; border-radius: 4px; padding: 0 0.3em;
+}
+.shape code { background: #0001; }
+.t-title { font-weight: 600; letter-spacing: -0.02em; line-height: 1.5; }
+.t-large { font-weight: 400; letter-spacing: -0.01em; line-height: 1.5; }
+.t-large b, .t-body b { font-weight: 650; }
+.text ul { margin: 0; padding-left: 1.25em; }
+.table { border: 1px solid var(--edge); border-radius: 10px; overflow: hidden; background: var(--bg); }
+table { border-collapse: collapse; table-layout: fixed; font-size: 15px; }
+th, td { height: 38px; padding: 0 13px; text-align: left; font-weight: 400; border-top: 1px solid var(--edge); }
+tr:first-child th { border-top: 0; font-weight: 650; }
+.tint-blue { background: var(--tint-blue); }
+#lines { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+#lines path { fill: none; stroke: var(--arrow); stroke-width: 1.6; }
+#lines marker path { fill: var(--arrow); stroke: none; }
+#lines .tag { fill: var(--section); }
+#lines text { fill: var(--ink); font-size: 13px; text-anchor: middle; }
+#bar {
+  position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 4px;
+  padding: 5px; border: 1px solid var(--edge); border-radius: 12px; background: var(--bar);
+  backdrop-filter: blur(8px);
+}
+#bar button {
+  font: inherit; font-size: 13px; color: var(--ink); background: none; border: 0; border-radius: 8px;
+  min-width: 34px; height: 30px; padding: 0 9px; cursor: pointer;
+}
+#bar button:hover { background: #8883; }
+#bar button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+#bar button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+#bar i { width: 1px; margin: 5px 3px; background: var(--edge); }
+</style>
+</head>
+<body>
+<div id="view">
+<div id="stage">
+<section class="el container" style="left:76px;top:372px;width:164px;height:254px"><h2>Sources</h2></section>
+<section class="el container" style="left:272px;top:372px;width:940px;height:254px"><h2>For every key</h2></section>
+<section class="el container" style="left:1228px;top:372px;width:376px;height:254px"><h2>For every cycle</h2></section>
+<section class="el container" style="left:866px;top:62px;width:738px;height:202px"><h2>Example: key ORG-000123 ends as MISMATCH</h2></section>
+<section class="el container" style="left:76px;top:678px;width:1528px;height:254px"><h2>At runtime: run a comparison</h2></section>
+<section class="el container" style="left:76px;top:984px;width:1528px;height:453px"><h2>At runtime: ask a question</h2></section>
+<section class="el container" style="left:76px;top:1489px;width:364px;height:136px"><h2>You declare</h2></section>
+<section class="el container" style="left:464px;top:1489px;width:364px;height:136px"><h2>It reads</h2></section>
+<section class="el container" style="left:852px;top:1489px;width:364px;height:136px"><h2>It guarantees</h2></section>
+<section class="el container" style="left:1240px;top:1489px;width:364px;height:136px"><h2>It measured</h2></section>
+<div class="el shape fill-white" style="left:100px;top:396px;width:116px;height:44px"><span style="font-size:16px">Side a</span></div>
+<div class="el shape fill-white" style="left:100px;top:464px;width:116px;height:44px"><span style="font-size:16px">Side b</span></div>
+<div class="el shape fill-blue" style="left:304px;top:420px;width:124px;height:64px"><span style="font-size:16px">Read</span></div>
+<div class="el shape fill-blue" style="left:492px;top:420px;width:124px;height:64px"><span style="font-size:16px">Normalise</span></div>
+<div class="el shape fill-blue" style="left:680px;top:420px;width:124px;height:64px"><span style="font-size:16px">Diff</span></div>
+<div class="el shape fill-blue" style="left:868px;top:420px;width:124px;height:64px"><span style="font-size:16px">Classify</span></div>
+<div class="el shape fill-blue" style="left:1056px;top:420px;width:124px;height:64px"><span style="font-size:16px">Recheck</span></div>
+<div class="el shape fill-green" style="left:1260px;top:420px;width:124px;height:64px"><span style="font-size:16px">Root causes</span></div>
+<div class="el shape fill-green" style="left:1448px;top:420px;width:124px;height:64px"><span style="font-size:16px">Report</span></div>
+<div class="el shape fill-white" style="left:100px;top:784px;width:148px;height:44px"><span style="font-size:16px">Browser UI</span></div>
+<div class="el shape fill-white" style="left:417px;top:858px;width:148px;height:44px"><span style="font-size:16px"><code>ds</code> CLI</span></div>
+<div class="el shape fill-white" style="left:417px;top:784px;width:148px;height:44px"><span style="font-size:16px">API</span></div>
+<div class="el shape fill-blue" style="left:734px;top:760px;width:180px;height:92px"><span style="font-size:16px">Runner and worker</span></div>
+<div class="el shape can-white database" style="left:1083px;top:704px;width:180px;height:56px"><svg class="can" viewBox="0 0 180 56" aria-hidden="true"><path d="M1 8 A89.0 7 0 0 1 179 8 V48 A89.0 7 0 0 1 1 48 Z"/><path class="lid" d="M1 8 A89.0 7 0 0 0 179 8"/></svg><span style="font-size:16px">PostgreSQL store</span></div>
+<div class="el shape fill-white" style="left:1083px;top:784px;width:180px;height:44px"><span style="font-size:16px">Connectors</span></div>
+<div class="el shape can-white database" style="left:1083px;top:852px;width:180px;height:56px"><svg class="can" viewBox="0 0 180 56" aria-hidden="true"><path d="M1 8 A89.0 7 0 0 1 179 8 V48 A89.0 7 0 0 1 1 48 Z"/><path class="lid" d="M1 8 A89.0 7 0 0 0 179 8"/></svg><span style="font-size:16px">Evidence store</span></div>
+<div class="el shape fill-white" style="left:1432px;top:784px;width:148px;height:44px"><span style="font-size:16px">Side a, Side b</span></div>
+<div class="el shape fill-purple" style="left:100px;top:1014px;width:200px;height:44px"><span style="font-size:16px">DeltaSleuth chat</span></div>
+<div class="el shape fill-peach" style="left:100px;top:1294px;width:200px;height:44px"><span style="font-size:16px">Product UI assistant</span></div>
+<div class="el shape fill-white" style="left:100px;top:1154px;width:200px;height:44px"><span style="font-size:16px">Slack channel</span></div>
+<div class="el shape fill-purple" style="left:1083px;top:1014px;width:180px;height:44px"><span style="font-size:16px">Cited agent</span></div>
+<div class="el shape fill-peach" style="left:417px;top:1154px;width:180px;height:44px"><span style="font-size:16px">Slack bot</span></div>
+<div class="el shape fill-purple" style="left:734px;top:1014px;width:180px;height:44px"><span style="font-size:16px">Chat API</span></div>
+<div class="el shape can-white database" style="left:1400px;top:1288px;width:180px;height:56px"><svg class="can" viewBox="0 0 180 56" aria-hidden="true"><path d="M1 8 A89.0 7 0 0 1 179 8 V48 A89.0 7 0 0 1 1 48 Z"/><path class="lid" d="M1 8 A89.0 7 0 0 0 179 8"/></svg><span style="font-size:16px">PostgreSQL store</span></div>
+<div class="el shape fill-peach" style="left:1400px;top:1014px;width:180px;height:44px"><span style="font-size:16px">Internal model</span></div>
+<div class="el shape fill-purple" style="left:734px;top:1294px;width:180px;height:44px"><span style="font-size:16px">MCP server</span></div>
+<div class="el table" style="left:890px;top:86px;"><table><colgroup><col style="width:190px"><col style="width:130px"><col style="width:130px"><col style="width:240px"></colgroup><tr><th>Field</th><th>Side a</th><th>Side b</th><th>Finding</th></tr><tr><td>name</td><td>masked</td><td>masked</td><td>equal</td></tr><tr><td>country</td><td>DE</td><td>de</td><td>equal after normalising</td></tr><tr><td class=tint-blue>marketing consent</td><td class=tint-blue>granted</td><td class=tint-blue>withdrawn</td><td class=tint-blue>differs</td></tr></table></div>
+<h1 class="el text t-title" style="left:76px;top:34px;font-size:48px;text-align:left;white-space:nowrap">How DeltaSleuth works</h1>
+<div class="el text t-large" style="left:76px;top:224px;font-size:28px;text-align:left;width:740px"><b>How:</b> two sources in, every difference out, grouped by root cause.</div>
+<div class="el text t-large" style="left:76px;top:122px;font-size:28px;text-align:left;width:740px"><b>Why:</b> before cut-over, prove the new system returns what the old one returns.</div>
+<div class="el text t-small" style="left:100px;top:522px;font-size:14px;text-align:center;width:116px">Service, table or files</div>
+<div class="el text t-small" style="left:296px;top:496px;font-size:14px;text-align:center;width:140px">Both sides, within each target's rate budget</div>
+<div class="el text t-small" style="left:484px;top:496px;font-size:14px;text-align:center;width:140px">Observe and map each side into one canonical document</div>
+<div class="el text t-small" style="left:672px;top:496px;font-size:14px;text-align:center;width:140px">Field by field: exact, tolerance or similarity</div>
+<div class="el text t-small" style="left:860px;top:496px;font-size:14px;text-align:center;width:140px">A code per finding, an outcome per key</div>
+<div class="el text t-small" style="left:1048px;top:496px;font-size:14px;text-align:center;width:140px">A differing key is read again; a moved value is DRIFT</div>
+<div class="el text t-small" style="left:1252px;top:496px;font-size:14px;text-align:center;width:140px">Findings grouped by where and how they differ</div>
+<div class="el text t-small" style="left:1440px;top:496px;font-size:14px;text-align:center;width:140px">CSV and PDF, with values masked</div>
+<div class="el text t-small" style="left:304px;top:580px;font-size:14px;text-align:left;width:876px">Outcomes: MATCH · MISMATCH · KNOWN_DIFF · NOT_FOUND_A · NOT_FOUND_B · DRIFT · INCONCLUSIVE</div>
+<div class="el text t-small" style="left:1260px;top:580px;font-size:14px;text-align:left;width:312px">A soak repeats the cycle on an interval.</div>
+<div class="el text t-body" style="left:100px;top:1513px;font-size:16px;text-align:left;width:316px"><ul><li>One YAML spec per comparison</li><li>Both sides and the key</li><li>Tolerances and known differences</li><li>Recheck delay and stop conditions</li></ul></div>
+<div class="el text t-body" style="left:488px;top:1513px;font-size:16px;text-align:left;width:316px"><ul><li>REST services, GraphQL included</li><li>PostgreSQL, MySQL, Oracle tables</li><li>CSV and Parquet files</li><li>Any two of these, as a pair</li></ul></div>
+<div class="el text t-body" style="left:876px;top:1513px;font-size:16px;text-align:left;width:316px"><ul><li>Read only: never writes to a source</li><li>Black box: endpoints and tables only</li><li>The engine decides; AI only explains</li><li>Personal values masked as tokens</li></ul></div>
+<div class="el text t-body" style="left:1264px;top:1513px;font-size:16px;text-align:left;width:316px"><ul><li>Two tables, 1M rows a side: 7 s</li><li>Two tables, 10M rows a side: 69 s</li><li>Two services, 1M keys: 2 h 27 min</li><li>One machine, synthetic rows</li></ul></div>
+<div class="el text t-small" style="left:734px;top:864px;font-size:14px;text-align:center;width:180px">One process: <code>ds serve</code></div>
+<div class="el text t-small" style="left:1287px;top:722px;font-size:14px;text-align:left;width:290px">Runs, results, findings, audit log</div>
+<div class="el text t-small" style="left:1287px;top:859px;font-size:14px;text-align:left;width:290px">Every read, encrypted, kept before it is judged</div>
+<div class="el text t-small" style="left:1083px;top:1070px;font-size:14px;text-align:center;width:180px">Picks tools, reads masked data. Cites stored ids, or abstains.</div>
+<div class="el text t-small" style="left:397px;top:1210px;font-size:14px;text-align:center;width:220px">Slack sends it each message. It asks the Chat API, then posts the answer in the thread.</div>
+<div class="el text t-small" style="left:734px;top:1070px;font-size:14px;text-align:center;width:180px"><code>/v1/chat</code>: question in, cited answer out.</div>
+<div class="el text t-small" style="left:1240px;top:1388px;font-size:14px;text-align:right;width:340px">Two-headed arrow: question in, answer back.</div>
+<div class="el text t-small" style="left:734px;top:1350px;font-size:14px;text-align:center;width:180px"><code>/v1/mcp</code>: 11 tools for another AI. Needs no model.</div>
+<div class="el text t-small" style="left:100px;top:1070px;font-size:14px;text-align:center;width:200px">In the Browser UI, on a run's page.</div>
+<div class="el text t-small" style="left:100px;top:1210px;font-size:14px;text-align:center;width:200px">A person asks in a thread.</div>
+<div class="el text t-small" style="left:100px;top:1350px;font-size:14px;text-align:center;width:200px">Has its own AI. Calls DeltaSleuth as a tool, answers in its own chat.</div>
+<div class="el text t-small" style="left:1400px;top:1070px;font-size:14px;text-align:center;width:180px">Hosted by you. OpenAI-compatible, with tool calling.</div>
+<div class="el text t-large" style="left:28px;top:46px;font-size:28px;text-align:left;white-space:nowrap">1</div>
+<div class="el text t-large" style="left:28px;top:376px;font-size:28px;text-align:left;white-space:nowrap">2</div>
+<div class="el text t-large" style="left:28px;top:682px;font-size:28px;text-align:left;white-space:nowrap">3</div>
+<div class="el text t-large" style="left:28px;top:988px;font-size:28px;text-align:left;white-space:nowrap">4</div>
+<div class="el text t-large" style="left:28px;top:1493px;font-size:28px;text-align:left;white-space:nowrap">5</div>
+<svg id="lines" width="1632" height="1653" aria-hidden="true">
+<defs>
+<marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 1 L10 5 L0 9 Z"/></marker>
+<marker id="tail" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M10 1 L0 5 L10 9 Z"/></marker>
+</defs>
+<path d="M221 418.0 H251.0 Q260.0 418.0 260.0 427.0 V443.0 Q260.0 452.0 269.0 452.0 H299" marker-end="url(#head)"/>
+<path d="M221 486.0 H251.0 Q260.0 486.0 260.0 477.0 V461.0 Q260.0 452.0 269.0 452.0 H299" marker-end="url(#head)"/>
+<path d="M433 452.0 H487" marker-end="url(#head)"/>
+<path d="M621 452.0 H675" marker-end="url(#head)"/>
+<path d="M809 452.0 H863" marker-end="url(#head)"/>
+<path d="M997 452.0 H1051" marker-end="url(#head)"/>
+<path d="M1185 452.0 H1255" marker-end="url(#head)"/>
+<path d="M1389 452.0 H1443" marker-end="url(#head)"/>
+<path d="M253 806.0 H412" marker-end="url(#head)"/>
+<path d="M570 880.0 H640.5 Q649.5 880.0 649.5 871.0 V815.0 Q649.5 806.0 658.5 806.0 H729" marker-end="url(#head)"/>
+<path d="M570 806.0 H729" marker-end="url(#head)"/>
+<path d="M919 806.0 H989.5 Q998.5 806.0 998.5 797.0 V741.0 Q998.5 732.0 1007.5 732.0 H1078" marker-end="url(#head)"/>
+<path d="M919 806.0 H1078" marker-end="url(#head)"/>
+<path d="M919 806.0 H989.5 Q998.5 806.0 998.5 815.0 V871.0 Q998.5 880.0 1007.5 880.0 H1078" marker-end="url(#head)"/>
+<path d="M1268 806.0 H1427" marker-end="url(#head)"/><rect class="tag" x="1308.1" y="795.0" width="78.8" height="22" rx="4"/><text x="1347.5" y="810.5">read only</text>
+<path d="M305 1036.0 H729" marker-end="url(#head)" marker-start="url(#tail)"/>
+<path d="M305 1316.0 H729" marker-end="url(#head)" marker-start="url(#tail)"/>
+<path d="M305 1176.0 H412" marker-end="url(#head)" marker-start="url(#tail)"/>
+<path d="M602 1176.0 H656.5 Q665.5 1176.0 665.5 1167.0 V1045.0 Q665.5 1036.0 674.5 1036.0 H729" marker-end="url(#head)" marker-start="url(#tail)"/>
+<path d="M919 1036.0 H1078" marker-end="url(#head)"/>
+<path d="M1268 1036.0 H1322.5 Q1331.5 1036.0 1331.5 1045.0 V1307.0 Q1331.5 1316.0 1340.5 1316.0 H1395" marker-end="url(#head)"/>
+<path d="M1268 1036.0 H1395" marker-end="url(#head)"/>
+<path d="M919 1316.0 H1395" marker-end="url(#head)"/>
+</svg>
+</div>
+</div>
+<nav id="bar" aria-label="Sections">
+<button data-view="0" title="Whole board (0)">All</button>
+<button data-view="1" title="Why and an example (1)">1</button>
+<button data-view="2" title="The comparison of one key (2)">2</button>
+<button data-view="3" title="At runtime: run a comparison (3)">3</button>
+<button data-view="4" title="At runtime: ask a question (4)">4</button>
+<button data-view="5" title="Facts and measurements (5)">5</button>
+<i></i>
+<button id="theme" title="Light or dark (T)">Theme</button>
+</nav>
+<script>
+(function () {
+  var views = {"0": [0, 0, 1632, 1653], "1": [8, 12, 1616, 312.0], "2": [8, 322, 1616, 320], "3": [8, 628, 1616, 320], "4": [8, 934, 1616, 519], "5": [8, 1439, 1616, 202]};
+  var view = document.getElementById("view");
+  var stage = document.getElementById("stage");
+  var buttons = document.querySelectorAll("#bar button[data-view]");
+  var at = { k: 1, x: 0, y: 0 };
+  var shown = "0";
+
+  function place(glide) {
+    stage.classList.toggle("glide", !!glide);
+    stage.style.transform = "translate(" + at.x + "px," + at.y + "px) scale(" + at.k + ")";
+  }
+  function show(key, glide) {
+    var v = views[key];
+    if (!v) { return; }
+    var w = view.clientWidth, h = view.clientHeight - 64;
+    at.k = Math.min(w / v[2], h / v[3]);
+    at.x = (w - v[2] * at.k) / 2 - v[0] * at.k;
+    at.y = (h - v[3] * at.k) / 2 - v[1] * at.k;
+    shown = key;
+    buttons.forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.view === key)); });
+    place(glide);
+  }
+  function free() {
+    shown = null;
+    buttons.forEach(function (b) { b.setAttribute("aria-pressed", "false"); });
+  }
+  function zoom(factor, cx, cy) {
+    var k = Math.max(0.15, Math.min(6, at.k * factor));
+    at.x = cx - (cx - at.x) * (k / at.k);
+    at.y = cy - (cy - at.y) * (k / at.k);
+    at.k = k;
+    free();
+    place(false);
+  }
+
+  view.addEventListener("wheel", function (e) {
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey || e.deltaMode !== 0 || Math.abs(e.deltaY) >= 50) {
+      zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX, e.clientY);
+    } else {
+      at.x -= e.deltaX; at.y -= e.deltaY; free(); place(false);
+    }
+  }, { passive: false });
+
+  var held = null;
+  view.addEventListener("pointerdown", function (e) {
+    held = { x: e.clientX - at.x, y: e.clientY - at.y };
+    view.setPointerCapture(e.pointerId);
+    view.classList.add("held");
+  });
+  view.addEventListener("pointermove", function (e) {
+    if (!held) { return; }
+    at.x = e.clientX - held.x; at.y = e.clientY - held.y; free(); place(false);
+  });
+  function drop() { held = null; view.classList.remove("held"); }
+  view.addEventListener("pointerup", drop);
+  view.addEventListener("pointercancel", drop);
+
+  function theme() {
+    var root = document.documentElement;
+    var dark = root.dataset.theme
+      ? root.dataset.theme === "dark"
+      : window.matchMedia("(prefers-color-scheme: dark)").matches;
+    root.dataset.theme = dark ? "light" : "dark";
+  }
+  document.getElementById("theme").addEventListener("click", theme);
+  buttons.forEach(function (b) {
+    b.addEventListener("click", function () { show(b.dataset.view, true); });
+  });
+  window.addEventListener("keydown", function (e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) { return; }
+    var w = view.clientWidth / 2, h = view.clientHeight / 2;
+    if (views[e.key]) { show(e.key, true); }
+    else if (e.key === "t" || e.key === "T") { theme(); }
+    else if (e.key === "+" || e.key === "=") { zoom(1.2, w, h); }
+    else if (e.key === "-") { zoom(1 / 1.2, w, h); }
+    else if (e.key === "ArrowRight" || e.key === "ArrowDown" || e.key === " ") {
+      show(String(Math.min(5, Number(shown || 0) + 1)), true); e.preventDefault();
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+      show(String(Math.max(0, Number(shown || 1) - 1)), true); e.preventDefault();
+    }
+  });
+  window.addEventListener("resize", function () { if (shown !== null) { show(shown, false); } });
+  show("0", false);
+})();
+</script>
+</body>
+</html>

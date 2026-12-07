@@ -149,6 +149,11 @@ a few lines in the user guide and, if it changes the design, in the architecture
 `tests/unit/deploy/test_docs.py` follows every relative link, and fails when any file outside `tests/`
 names a document folder that was removed.
 
+`demo/whiteboard.html` is the one exception: a whiteboard for walking a group through the product. It is
+one self-contained page that loads nothing, is in neither the image nor a release archive, and no document
+links to it. Its section 4 also draws a Slack bot and a product UI assistant, which are not built, and a
+model endpoint, which a site provides.
+
 ## A public repository
 
 The distribution starts without targets, records, comparison specs or demo datasets. Document how to supply private inputs in the user guide. Use small synthetic test inputs. Keep real names, schemas, endpoints, keys, tokens, captures and reports out of Git, including commit messages. Keep site inputs outside the checkout. The ignore rules also cover local settings, credentials and working data.
